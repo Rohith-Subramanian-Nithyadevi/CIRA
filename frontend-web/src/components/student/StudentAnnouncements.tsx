@@ -19,6 +19,8 @@ interface Announcement {
   audience?: string;
   faculty?: { name?: string; email?: string } | null;
   isSurvey: boolean;
+  isSeen?: boolean;
+  isDismissed?: boolean;
   responses?: AnnouncementResponse[];
 }
 
@@ -41,7 +43,7 @@ export default function StudentAnnouncements({ isDemo }: { isDemo?: boolean }) {
   const userStorageKey = `cira_dismissed_announcements_${userKey}`;
   const seenStorageKey = `cira_seen_announcements_${userKey}`;
 
-  const markAnnouncementsAsSeen = (items: Announcement[]) => {
+  const markDemoAnnouncementsAsSeen = (items: Announcement[]) => {
     const dismissed = getDismissedIds();
     const activeIds = items.map(a => a.id).filter(id => id && !dismissed.includes(id));
     if (activeIds.length === 0) return;
@@ -54,6 +56,30 @@ export default function StudentAnnouncements({ isDemo }: { isDemo?: boolean }) {
       }
     } catch {
       // Ignore storage errors
+    }
+  };
+
+  const markDbAnnouncementsAsSeen = async (items: Announcement[]) => {
+    const unseenIds = items.filter(a => a.id && !a.isDismissed && !a.isSeen).map(a => a.id);
+    if (unseenIds.length === 0) return;
+    try {
+      const res = await apiClient.fetch('/api/v1/student/announcements/seen', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ announcementIds: unseenIds })
+      });
+      const data = await res.json().catch(() => null);
+      if (data?.success) {
+        const unseenSet = new Set(unseenIds);
+        setAnnouncements(prev => prev.map(ann => (unseenSet.has(ann.id) ? { ...ann, isSeen: true } : ann)));
+        window.dispatchEvent(
+          new CustomEvent('cira_announcements_updated', {
+            detail: { unreadCount: typeof data.unreadCount === 'number' ? data.unreadCount : 0 }
+          })
+        );
+      }
+    } catch (err) {
+      console.error('Failed to mark announcements as seen:', err);
     }
   };
 
@@ -71,31 +97,88 @@ export default function StudentAnnouncements({ isDemo }: { isDemo?: boolean }) {
   const confirmDismissNotice = async () => {
     if (!noticeToDelete) return;
     const { id } = noticeToDelete;
-    const current = getDismissedIds();
-    if (!current.includes(id)) {
-      const updated = [...current, id];
-      setDismissedIds(updated);
-      localStorage.setItem(userStorageKey, JSON.stringify(updated));
-      window.dispatchEvent(new Event('cira_announcements_updated'));
+
+    if (isDemo) {
+      const current = getDismissedIds();
+      if (!current.includes(id)) {
+        const updated = [...current, id];
+        setDismissedIds(updated);
+        localStorage.setItem(userStorageKey, JSON.stringify(updated));
+        window.dispatchEvent(new Event('cira_announcements_updated'));
+      }
+      setNoticeToDelete(null);
+      toast.success('Announcement removed from your notices.');
+      return;
     }
+
+    const res = await apiClient.fetch(`/api/v1/student/announcements/${id}`, {
+      method: 'DELETE'
+    });
+    const data = await res.json?.().catch(() => null);
+    if (res?.ok === false || data?.success === false) {
+      const msg = data?.error || data?.message || 'Failed to delete announcement.';
+      toast.error(msg);
+      throw new Error(msg);
+    }
+
+    setAnnouncements(prev => prev.map(ann => (ann.id === id ? { ...ann, isDismissed: true, isSeen: true } : ann)));
+    window.dispatchEvent(new Event('cira_announcements_updated'));
     setNoticeToDelete(null);
     toast.success('Announcement removed from your notices.');
   };
 
-  const handleRestore = (id: string, e?: React.MouseEvent) => {
+  const handleRestore = async (id: string, e?: React.MouseEvent) => {
     e?.stopPropagation();
-    const current = getDismissedIds();
-    const updated = current.filter(dId => dId !== id);
-    setDismissedIds(updated);
-    localStorage.setItem(userStorageKey, JSON.stringify(updated));
-    window.dispatchEvent(new Event('cira_announcements_updated'));
+    if (isDemo) {
+      const current = getDismissedIds();
+      const updated = current.filter(dId => dId !== id);
+      setDismissedIds(updated);
+      localStorage.setItem(userStorageKey, JSON.stringify(updated));
+      window.dispatchEvent(new Event('cira_announcements_updated'));
+      return;
+    }
+
+    try {
+      const res = await apiClient.fetch(`/api/v1/student/announcements/${id}/restore`, {
+        method: 'POST'
+      });
+      const data = await res.json?.().catch(() => null);
+      if (res?.ok === false || data?.success === false) {
+        toast.error(data?.error || 'Failed to restore announcement.');
+        return;
+      }
+      setAnnouncements(prev => prev.map(ann => (ann.id === id ? { ...ann, isDismissed: false } : ann)));
+      window.dispatchEvent(new Event('cira_announcements_updated'));
+      toast.success('Announcement restored.');
+    } catch {
+      toast.error('Failed to restore announcement.');
+    }
   };
 
-  const handleRestoreAll = () => {
+  const handleRestoreAll = async () => {
     if (!window.confirm('Restore all dismissed notices back to your active feed?')) return;
-    setDismissedIds([]);
-    localStorage.removeItem(userStorageKey);
-    window.dispatchEvent(new Event('cira_announcements_updated'));
+    if (isDemo) {
+      setDismissedIds([]);
+      localStorage.removeItem(userStorageKey);
+      window.dispatchEvent(new Event('cira_announcements_updated'));
+      return;
+    }
+
+    try {
+      const res = await apiClient.fetch('/api/v1/student/announcements/restore-all', {
+        method: 'POST'
+      });
+      const data = await res.json?.().catch(() => null);
+      if (res?.ok === false || data?.success === false) {
+        toast.error(data?.error || 'Failed to restore announcements.');
+        return;
+      }
+      setAnnouncements(prev => prev.map(ann => ({ ...ann, isDismissed: false })));
+      window.dispatchEvent(new Event('cira_announcements_updated'));
+      toast.success('All dismissed announcements restored.');
+    } catch {
+      toast.error('Failed to restore announcements.');
+    }
   };
 
   const fetchAnnouncements = async () => {
@@ -130,7 +213,7 @@ export default function StudentAnnouncements({ isDemo }: { isDemo?: boolean }) {
         }
       ];
       setAnnouncements(demoItems);
-      markAnnouncementsAsSeen(demoItems);
+      markDemoAnnouncementsAsSeen(demoItems);
       setLoading(false);
       return;
     }
@@ -142,7 +225,7 @@ export default function StudentAnnouncements({ isDemo }: { isDemo?: boolean }) {
       if (data?.success) {
         const items: Announcement[] = data.data || [];
         setAnnouncements(items);
-        markAnnouncementsAsSeen(items);
+        void markDbAnnouncementsAsSeen(items);
       }
     } catch (err) {
       console.error('Failed to fetch announcements:', err);
@@ -190,15 +273,19 @@ export default function StudentAnnouncements({ isDemo }: { isDemo?: boolean }) {
     }
   };
 
-  const activeAnnouncements = announcements.filter(a => !dismissedIds.includes(a.id));
-  const dismissedAnnouncements = announcements.filter(a => dismissedIds.includes(a.id));
+  const isItemDismissed = (ann: Announcement) =>
+    isDemo ? dismissedIds.includes(ann.id) : Boolean(ann.isDismissed);
+
+  const activeAnnouncements = announcements.filter(a => !isItemDismissed(a));
+  const dismissedAnnouncements = announcements.filter(a => isItemDismissed(a));
 
   const filteredAnnouncements = announcements.filter(ann => {
+    const itemDismissed = isItemDismissed(ann);
     // Dismissed filtering
     if (activeFilter === 'dismissed') {
-      if (!dismissedIds.includes(ann.id)) return false;
+      if (!itemDismissed) return false;
     } else {
-      if (dismissedIds.includes(ann.id)) return false;
+      if (itemDismissed) return false;
     }
 
     // Search query filter
@@ -357,7 +444,7 @@ export default function StudentAnnouncements({ isDemo }: { isDemo?: boolean }) {
           {filteredAnnouncements.map((ann) => {
             const myResponse = ann.responses?.[0];
             const isResponding = respondingId === ann.id;
-            const isDismissed = dismissedIds.includes(ann.id);
+            const isDismissed = isItemDismissed(ann);
 
             return (
               <div

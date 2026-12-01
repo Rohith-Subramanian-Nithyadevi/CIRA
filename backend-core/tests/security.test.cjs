@@ -594,3 +594,140 @@ describe('faculty reports and student management scope', () => {
     }
   });
 });
+
+describe('student profile edit dev allowlist', () => {
+  const studentController = require('../dist/controllers/student.controller');
+
+  it('rejects student profile edits for non-allowlisted accounts and permits allowlisted accounts', async () => {
+    const originalFindUnique = prisma.user.findUnique;
+    const originalUpdate = prisma.user.update;
+    try {
+      prisma.user.findUnique = async () => ({ email: 'regular@ch.students.amrita.edu' });
+      prisma.user.update = async () => { throw new Error('Regular student must not update profile'); };
+
+      let statusCode;
+      let body;
+      await studentController.updateProfile(
+        { user: { userId: 'stu-reg', role: 'STUDENT' }, body: { departmentId: 'dept-2' } },
+        { status(code) { statusCode = code; return this; }, json(payload) { body = payload; return this; } }
+      );
+      assert.equal(statusCode, 403);
+      assert.equal(body.success, false);
+
+      prisma.user.findUnique = async () => ({ email: 'ch.sc.u4cse24118@ch.students.amrita.edu' });
+      prisma.user.update = async ({ data }) => ({ id: 'stu-dev', email: 'ch.sc.u4cse24118@ch.students.amrita.edu', departmentId: data.departmentId, password: 'secret' });
+
+      let okBody;
+      await studentController.updateProfile(
+        { user: { userId: 'stu-dev', role: 'STUDENT' }, body: { departmentId: 'dept-2' } },
+        { status() { return this; }, json(payload) { okBody = payload; return this; } }
+      );
+      assert.equal(okBody.success, true);
+      assert.equal(okBody.data.departmentId, 'dept-2');
+      assert.equal('password' in okBody.data, false);
+    } finally {
+      prisma.user.findUnique = originalFindUnique;
+      prisma.user.update = originalUpdate;
+    }
+  });
+});
+
+describe('student announcement seen and dismiss DB state', () => {
+  const studentController = require('../dist/controllers/student.controller');
+
+  it('tracks seen, dismiss, and restore in StudentAnnouncementState and rejects untargeted announcements', async () => {
+    const originalUserFind = prisma.user.findUnique;
+    const originalAnnFindMany = prisma.announcement.findMany;
+    const originalStateFindMany = prisma.studentAnnouncementState.findMany;
+    const originalStateFindUnique = prisma.studentAnnouncementState.findUnique;
+    const originalStateUpsert = prisma.studentAnnouncementState.upsert;
+    const originalStateUpdateMany = prisma.studentAnnouncementState.updateMany;
+    const originalTransaction = prisma.$transaction;
+
+    const stateStore = new Map();
+    const targetedAnnouncements = [
+      { id: 'ann-1', title: 'Notice 1', audience: 'ALL', isPoll: false, isSurvey: false, date: new Date(), faculty: { name: 'Fac', email: 'f@ch.amrita.edu' }, responses: [] },
+      { id: 'ann-2', title: 'Notice 2', audience: 'ALL', isPoll: false, isSurvey: false, date: new Date(), faculty: { name: 'Fac', email: 'f@ch.amrita.edu' }, responses: [] },
+    ];
+
+    try {
+      prisma.user.findUnique = async () => ({ id: 'stu-1', departmentId: 'dept-1', sectionId: 'sec-1', department: { batchId: 'b-1', name: 'CSE', batch: { id: 'b-1', name: '2024' } }, section: { name: 'A' } });
+      prisma.announcement.findMany = async () => targetedAnnouncements;
+      prisma.studentAnnouncementState.findMany = async () => Array.from(stateStore.values());
+      prisma.studentAnnouncementState.findUnique = async ({ where }) => stateStore.get(`${where.announcementId_userId.announcementId}:${where.announcementId_userId.userId}`) || null;
+      prisma.studentAnnouncementState.upsert = async ({ where, create, update }) => {
+        const key = `${where.announcementId_userId.announcementId}:${where.announcementId_userId.userId}`;
+        const existing = stateStore.get(key);
+        const next = existing ? { ...existing, ...update } : { id: key, ...create };
+        stateStore.set(key, next);
+        return next;
+      };
+      prisma.studentAnnouncementState.updateMany = async ({ where, data }) => {
+        for (const [key, val] of stateStore.entries()) {
+          if (val.userId === where.userId && val.dismissedAt !== null) {
+            stateStore.set(key, { ...val, ...data });
+          }
+        }
+        return { count: 1 };
+      };
+      prisma.$transaction = async (ops) => Promise.all(ops);
+
+      // 1. Initial fetch: 2 unread
+      let listPayload;
+      await studentController.getAnnouncements(
+        { user: { userId: 'stu-1', role: 'STUDENT' } },
+        { status() { return this; }, json(p) { listPayload = p; return this; } }
+      );
+      assert.equal(listPayload.unreadCount, 2);
+      assert.equal(listPayload.data[0].isSeen, false);
+      assert.equal(listPayload.data[0].isDismissed, false);
+
+      // 2. Mark ann-1 seen -> unreadCount becomes 1
+      let seenPayload;
+      await studentController.markAnnouncementsSeen(
+        { user: { userId: 'stu-1', role: 'STUDENT' }, body: { announcementIds: ['ann-1', 'untargeted-id'] } },
+        { status() { return this; }, json(p) { seenPayload = p; return this; } }
+      );
+      assert.equal(seenPayload.unreadCount, 1);
+
+      // 3. Dismissing untargeted announcement returns 404
+      let notFoundStatus;
+      await studentController.dismissAnnouncement(
+        { user: { userId: 'stu-1', role: 'STUDENT' }, params: { announcementId: 'other-class-ann' } },
+        { status(c) { notFoundStatus = c; return this; }, json() { return this; } }
+      );
+      assert.equal(notFoundStatus, 404);
+
+      // 4. Dismiss ann-2 -> persisted in DB; unreadCount drops to 0
+      await studentController.dismissAnnouncement(
+        { user: { userId: 'stu-1', role: 'STUDENT' }, params: { announcementId: 'ann-2' } },
+        { status() { return this; }, json() { return this; } }
+      );
+      await studentController.getAnnouncements(
+        { user: { userId: 'stu-1', role: 'STUDENT' } },
+        { status() { return this; }, json(p) { listPayload = p; return this; } }
+      );
+      assert.equal(listPayload.unreadCount, 0);
+      assert.equal(listPayload.data.find((a) => a.id === 'ann-2').isDismissed, true);
+
+      // 5. Restore ann-2 -> persisted in DB
+      await studentController.restoreAnnouncement(
+        { user: { userId: 'stu-1', role: 'STUDENT' }, params: { announcementId: 'ann-2' } },
+        { status() { return this; }, json() { return this; } }
+      );
+      await studentController.getAnnouncements(
+        { user: { userId: 'stu-1', role: 'STUDENT' } },
+        { status() { return this; }, json(p) { listPayload = p; return this; } }
+      );
+      assert.equal(listPayload.data.find((a) => a.id === 'ann-2').isDismissed, false);
+    } finally {
+      prisma.user.findUnique = originalUserFind;
+      prisma.announcement.findMany = originalAnnFindMany;
+      prisma.studentAnnouncementState.findMany = originalStateFindMany;
+      prisma.studentAnnouncementState.findUnique = originalStateFindUnique;
+      prisma.studentAnnouncementState.upsert = originalStateUpsert;
+      prisma.studentAnnouncementState.updateMany = originalStateUpdateMany;
+      prisma.$transaction = originalTransaction;
+    }
+  });
+});

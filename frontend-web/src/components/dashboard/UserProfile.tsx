@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import { CheckCircle2 } from 'lucide-react';
 import { useBatches, useDepartments } from '@/hooks/useReferenceData';
 import { apiClient, getApiErrorMessage } from '@/lib/apiClient';
+import { hasDevFeatureAccess } from '@/lib/devAccess';
 
 export default function UserProfile() {
   const user = JSON.parse(localStorage.getItem('cira_user') || '{}');
@@ -159,6 +160,7 @@ function LegacyUserProfile() {
   const user = JSON.parse(localStorage.getItem('cira_user') || '{}');
   const role = user.role || 'STUDENT';
 
+  const [userEmail, setUserEmail] = useState<string>(user.email || '');
   const [isEditing, setIsEditing] = useState(false);
   const [name, setName] = useState(user.name || '');
   const [phone, setPhone] = useState(user.phone || '');
@@ -167,6 +169,9 @@ function LegacyUserProfile() {
   const [loading, setLoading] = useState(false);
   const [success, setSuccess] = useState('');
   const [error, setError] = useState('');
+
+  const canEditProfile = hasDevFeatureAccess(userEmail);
+  const effectiveIsEditing = canEditProfile && isEditing;
 
   // Student class details
   const [enrollBatchId, setEnrollBatchId] = useState(user.department?.batchId || user.department?.batch?.id || '');
@@ -186,6 +191,7 @@ function LegacyUserProfile() {
         if (!isMounted || !data?.data?.user) return;
         const u = data.data.user;
         localStorage.setItem('cira_user', JSON.stringify(u));
+        setUserEmail(u.email || '');
         setName(u.name || '');
         setPhone(u.phone || '');
         if (u.rollNumber) setRollNumber(u.rollNumber);
@@ -200,6 +206,7 @@ function LegacyUserProfile() {
   }, []);
 
   const handleSave = async () => {
+    if (!canEditProfile) return;
     setLoading(true);
     setError('');
     
@@ -283,7 +290,7 @@ function LegacyUserProfile() {
           <label className="block text-sm font-semibold text-gray-body dark:text-neutral-400 mb-1.5">Full Name</label>
           <input
             type="text"
-            disabled={role === 'STUDENT' ? true : !isEditing}
+            disabled={role === 'STUDENT' ? true : !effectiveIsEditing}
             readOnly={role === 'STUDENT'}
             value={name}
             onChange={(e) => setName(e.target.value)}
@@ -316,7 +323,7 @@ function LegacyUserProfile() {
           <label className="block text-sm font-semibold text-gray-body dark:text-neutral-400 mb-1.5">Phone Number</label>
           <input
             type="text"
-            disabled={role === 'STUDENT' ? true : !isEditing}
+            disabled={role === 'STUDENT' ? true : !effectiveIsEditing}
             readOnly={role === 'STUDENT'}
             value={phone}
             onChange={(e) => setPhone(e.target.value)}
@@ -347,7 +354,7 @@ function LegacyUserProfile() {
         )}
 
         {/* Password (visible in edit mode) */}
-        {isEditing && (
+        {effectiveIsEditing && (
           <div className="p-4 rounded-xl bg-cream/30 dark:bg-neutral-800/40 border border-border-soft dark:border-neutral-700 space-y-2">
             <label className="block text-sm font-semibold text-ink dark:text-neutral-100">Change Password</label>
             <p className="text-xs text-gray-body dark:text-neutral-400">Enter a new password (min. 8 characters) or leave blank to keep your current password.</p>
@@ -377,7 +384,7 @@ function LegacyUserProfile() {
               <div>
                 <label className="block text-xs font-semibold text-gray-body dark:text-neutral-400 mb-1.5 uppercase tracking-wide">Batch</label>
                 <select
-                  disabled={role === 'STUDENT' && !isEditing}
+                  disabled={role === 'STUDENT' && !effectiveIsEditing}
                   value={enrollBatchId}
                   onChange={(e) => { setEnrollBatchId(e.target.value); setEnrollDeptId(''); setEnrollSectionId(''); }}
                   className="w-full px-3 py-2 bg-white dark:bg-[#242429] text-ink dark:text-neutral-100 border border-border-soft dark:border-neutral-700 rounded-lg focus:outline-none focus:border-maroon focus:ring-1 focus:ring-maroon transition-colors text-sm font-semibold appearance-none disabled:opacity-75 disabled:cursor-not-allowed"
@@ -393,7 +400,7 @@ function LegacyUserProfile() {
               <div>
                 <label className="block text-xs font-semibold text-gray-body dark:text-neutral-400 mb-1.5 uppercase tracking-wide">Department</label>
                 <select
-                  disabled={(role === 'STUDENT' && !isEditing) || !enrollBatchId || (availableDepts.length === 0 && !enrollDeptId)}
+                  disabled={(role === 'STUDENT' && !effectiveIsEditing) || !enrollBatchId || (availableDepts.length === 0 && !enrollDeptId)}
                   value={enrollDeptId}
                   onChange={(e) => { setEnrollDeptId(e.target.value); setEnrollSectionId(''); }}
                   className="w-full px-3 py-2 bg-white dark:bg-[#242429] text-ink dark:text-neutral-100 border border-border-soft dark:border-neutral-700 rounded-lg focus:outline-none focus:border-maroon focus:ring-1 focus:ring-maroon transition-colors text-sm font-semibold appearance-none disabled:opacity-50 disabled:cursor-not-allowed"
@@ -411,7 +418,7 @@ function LegacyUserProfile() {
               <div>
                 <label className="block text-xs font-semibold text-gray-body dark:text-neutral-400 mb-1.5 uppercase tracking-wide">Section</label>
                 <select
-                  disabled={(role === 'STUDENT' && !isEditing) || !enrollDeptId || (availableSections.length === 0 && !enrollSectionId)}
+                  disabled={(role === 'STUDENT' && !effectiveIsEditing) || !enrollDeptId || (availableSections.length === 0 && !enrollSectionId)}
                   value={enrollSectionId}
                   onChange={(e) => setEnrollSectionId(e.target.value)}
                   className="w-full px-3 py-2 bg-white dark:bg-[#242429] text-ink dark:text-neutral-100 border border-border-soft dark:border-neutral-700 rounded-lg focus:outline-none focus:border-maroon focus:ring-1 focus:ring-maroon transition-colors text-sm font-semibold appearance-none disabled:opacity-50 disabled:cursor-not-allowed"
@@ -429,23 +436,25 @@ function LegacyUserProfile() {
           </div>
         )}
 
-        {/* Save / Edit buttons */}
-        <div className="pt-4 border-t border-border-soft dark:border-gray-800 flex gap-4">
-          {isEditing ? (
-            <>
-              <button onClick={handleSave} disabled={loading} className="px-6 py-2.5 bg-maroon hover:bg-maroon-deep text-white font-bold rounded-full transition-all text-sm disabled:opacity-50 shadow-sm">
-                {loading ? 'Saving…' : 'Save Changes'}
+        {/* Save / Edit buttons (dev allowlist only) */}
+        {canEditProfile && (
+          <div className="pt-4 border-t border-border-soft dark:border-gray-800 flex gap-4">
+            {effectiveIsEditing ? (
+              <>
+                <button onClick={handleSave} disabled={loading} className="px-6 py-2.5 bg-maroon hover:bg-maroon-deep text-white font-bold rounded-full transition-all text-sm disabled:opacity-50 shadow-sm">
+                  {loading ? 'Saving…' : 'Save Changes'}
+                </button>
+                <button onClick={() => setIsEditing(false)} className="px-6 py-2.5 bg-cream dark:bg-neutral-800 hover:bg-cream-edge/60 dark:hover:bg-neutral-700 text-ink dark:text-neutral-200 border border-border-soft dark:border-neutral-700 font-bold rounded-full transition-all text-sm cursor-pointer">
+                  Cancel
+                </button>
+              </>
+            ) : (
+              <button onClick={() => setIsEditing(true)} className="px-6 py-2.5 bg-maroon hover:bg-maroon-deep text-white font-bold rounded-full transition-all text-sm shadow-sm">
+                Edit Profile
               </button>
-              <button onClick={() => setIsEditing(false)} className="px-6 py-2.5 bg-cream dark:bg-neutral-800 hover:bg-cream-edge/60 dark:hover:bg-neutral-700 text-ink dark:text-neutral-200 border border-border-soft dark:border-neutral-700 font-bold rounded-full transition-all text-sm cursor-pointer">
-                Cancel
-              </button>
-            </>
-          ) : (
-            <button onClick={() => setIsEditing(true)} className="px-6 py-2.5 bg-maroon hover:bg-maroon-deep text-white font-bold rounded-full transition-all text-sm shadow-sm">
-              Edit Profile
-            </button>
-          )}
-        </div>
+            )}
+          </div>
+        )}
       </div>
     </div>
   );

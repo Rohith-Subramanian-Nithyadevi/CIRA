@@ -10,12 +10,16 @@ import StudentAnalytics from '../components/student/StudentAnalytics';
 import TopicPerformance from '../components/student/TopicPerformance';
 import GoalTracker from '../components/student/GoalTracker';
 import { apiClient } from '../lib/apiClient';
+import { hasDevFeatureAccess } from '../lib/devAccess';
 
 export default function StudentDashboard() {
   const [searchParams, setSearchParams] = useSearchParams();
   const initialTab = searchParams.get('tab') || 'overview';
   const [activeTab, setActiveTabState] = useState(initialTab);
   const [isDemo, setIsDemo] = useState(false);
+  const user = JSON.parse(localStorage.getItem('cira_user') || '{}');
+  const canUseDemo = hasDevFeatureAccess(user.email);
+  const effectiveIsDemo = canUseDemo && isDemo;
 
   const [activeQuizzes, setActiveQuizzes] = useState<any[]>([]);
   const [pastQuizzes, setPastQuizzes] = useState<any[]>([]);
@@ -72,23 +76,23 @@ export default function StudentDashboard() {
       title="Academic Profile" 
       activeTab={activeTab} 
       onTabChange={setActiveTab}
-      isDemo={isDemo}
-      onToggleDemo={setIsDemo}
+      isDemo={effectiveIsDemo}
+      onToggleDemo={canUseDemo ? setIsDemo : undefined}
     >
       {activeTab === 'profile' && <UserProfile />}
       
       {(activeTab === 'overview' || activeTab === 'todo') && (
         <div className="space-y-6">
-          <StudentSpace isDemo={isDemo} onNavigateTab={setActiveTab} />
+          <StudentSpace isDemo={effectiveIsDemo} onNavigateTab={setActiveTab} />
         </div>
       )}
 
-      {activeTab === 'announcements' && <StudentAnnouncements isDemo={isDemo} />}
+      {activeTab === 'announcements' && <StudentAnnouncements isDemo={effectiveIsDemo} />}
 
-      {activeTab === 'topics' && <TopicPerformance isDemo={isDemo} />}
+      {activeTab === 'topics' && <TopicPerformance isDemo={effectiveIsDemo} />}
       {activeTab === 'goals' && <GoalTracker />}
 
-      {activeTab === 'analytics' && <StudentAnalytics isDemo={isDemo} />}
+      {activeTab === 'analytics' && <StudentAnalytics isDemo={effectiveIsDemo} />}
       {activeTab === 'resources' && <ResourceHub />}
       
       {activeTab === 'assignments' && (

@@ -15,6 +15,7 @@ import QuestionBank from '../components/dashboard/QuestionBank';
 import QuestionPaperManagement from '../components/dashboard/QuestionPaperManagement';
 import { FacultyNotificationsPage, FacultyNotificationsProvider } from '../components/dashboard/FacultyNotifications';
 import FacultyManagement from '../components/dashboard/FacultyManagement';
+import { hasDevFeatureAccess } from '../lib/devAccess';
 
 const facultyNavigation: DashboardNavGroup[] = [
   {
@@ -87,6 +88,8 @@ export default function FacultyDashboard() {
   const activeTab = currentAllowedTabs.has(rawTab) ? rawTab : defaultTab;
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
   const [isDemo, setIsDemo] = useState(false);
+  const canUseDemo = hasDevFeatureAccess(user.email);
+  const effectiveIsDemo = canUseDemo && isDemo;
   const [paperSubmissionsId, setPaperSubmissionsId] = useState<string | null>(null);
 
   useEffect(() => {
@@ -132,9 +135,9 @@ export default function FacultyDashboard() {
   };
 
   return (
-    <FacultyDemoProvider value={isDemo}>
+    <FacultyDemoProvider value={effectiveIsDemo}>
     <>
-    <FacultyNotificationsProvider isDemo={isDemo} onNavigate={navigateFaculty}>
+    <FacultyNotificationsProvider isDemo={effectiveIsDemo} onNavigate={navigateFaculty}>
     <DashboardLayout
       title={
         activeTab === 'notifications'
@@ -151,8 +154,8 @@ export default function FacultyDashboard() {
       onTabChange={navigateFaculty}
       facultyNavigation={currentNavigation}
       onCommandPalette={() => setCommandPaletteOpen(true)}
-      isDemo={isDemo}
-      onToggleDemo={setIsDemo}
+      isDemo={effectiveIsDemo}
+      onToggleDemo={canUseDemo ? setIsDemo : undefined}
       facultySidebarCollapsible
     >
       {activeTab === 'profile' && <UserProfile />}

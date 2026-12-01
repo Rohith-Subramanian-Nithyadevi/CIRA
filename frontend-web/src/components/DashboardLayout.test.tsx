@@ -86,7 +86,30 @@ describe('DashboardLayout sidebar', () => {
       </MemoryRouter>
     );
 
-    expect(screen.getByText('Faculty Portal')).toBeInTheDocument();
+    expect(screen.getByText('Faculty Workspace')).toBeInTheDocument();
     expect(screen.queryByAltText('Track, plan, and achieve — Manage your academics efficiently')).not.toBeInTheDocument();
+  });
+
+  it('shows the Demo Data toggle only for allowlisted dev accounts', () => {
+    localStorage.setItem('cira_user', JSON.stringify({ id: 'stu-regular', name: 'Regular Student', role: 'STUDENT', email: 'regular@ch.students.amrita.edu' }));
+    const { unmount } = render(
+      <MemoryRouter>
+        <DashboardLayout title="Academic Profile" activeTab="overview" onTabChange={jest.fn()} isDemo={false} onToggleDemo={jest.fn()}>
+          <div>Main Body</div>
+        </DashboardLayout>
+      </MemoryRouter>
+    );
+    expect(screen.queryByRole('button', { name: 'Toggle demo data' })).not.toBeInTheDocument();
+    unmount();
+
+    localStorage.setItem('cira_user', JSON.stringify({ id: 'stu-dev', name: 'Dev Student', role: 'STUDENT', email: 'ch.sc.u4cse24142@ch.students.amrita.edu' }));
+    render(
+      <MemoryRouter>
+        <DashboardLayout title="Academic Profile" activeTab="overview" onTabChange={jest.fn()} isDemo={false} onToggleDemo={jest.fn()}>
+          <div>Main Body</div>
+        </DashboardLayout>
+      </MemoryRouter>
+    );
+    expect(screen.getByRole('button', { name: 'Toggle demo data' })).toBeInTheDocument();
   });
 });
