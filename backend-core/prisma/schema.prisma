@@ -149,6 +149,7 @@ model User {
   tasks                  Task[]          @relation("FacultyTasks")
   announcements          Announcement[]  @relation("FacultyAnnouncements")
   announcementResponses  AnnouncementResponse[]
+  announcementStates     StudentAnnouncementState[]
   assignmentTargets      AssignmentStudent[]
   notifications          Notification[]  @relation("FacultyNotifications")
   studentGoals           StudentGoal[]   @relation("StudentGoals")
@@ -499,6 +500,23 @@ model Announcement {
   createdAt DateTime @default(now())
   
   responses AnnouncementResponse[]
+  studentStates StudentAnnouncementState[]
+}
+
+model StudentAnnouncementState {
+  id             String       @id @default(uuid())
+  announcementId String
+  userId         String
+  seenAt         DateTime?
+  dismissedAt    DateTime?
+  updatedAt      DateTime     @updatedAt
+
+  announcement   Announcement @relation(fields: [announcementId], references: [id], onDelete: Cascade)
+  user           User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([announcementId, userId])
+  @@index([userId, dismissedAt])
+  @@index([userId, seenAt])
 }
 
 model AnnouncementResponse {

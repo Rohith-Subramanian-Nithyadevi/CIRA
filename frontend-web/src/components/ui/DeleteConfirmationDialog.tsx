@@ -72,6 +72,9 @@ export function DeleteConfirmationDialog({
     if (event.key === 'Enter') {
       event.preventDefault();
       event.stopPropagation();
+      if (isExactMatch) {
+        void handleConfirm();
+      }
     }
   };
 

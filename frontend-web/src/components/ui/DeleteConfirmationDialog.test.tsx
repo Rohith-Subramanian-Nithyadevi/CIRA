@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { DeleteConfirmationDialog } from './DeleteConfirmationDialog';
 
 describe('DeleteConfirmationDialog', () => {
-  it('keeps Delete disabled until CONFIRM matches exactly and blocks Enter bypass', async () => {
+  it('keeps Delete disabled until CONFIRM matches exactly, blocks Enter when invalid, and submits on Enter when valid', async () => {
     const onConfirm = jest.fn().mockResolvedValue(undefined);
     const onCancel = jest.fn();
 
@@ -38,14 +38,18 @@ describe('DeleteConfirmationDialog', () => {
       expect(document.activeElement).toBe(input);
     }
     expect(deleteButton).not.toBeDisabled();
-    fireEvent.keyDown(input, { key: 'Enter' });
-    expect(onConfirm).not.toHaveBeenCalled();
 
-    // Explicit click triggers onConfirm
+    // Pressing Enter submits once CONFIRM matches
+    await act(async () => {
+      fireEvent.keyDown(input, { key: 'Enter' });
+    });
+    expect(onConfirm).toHaveBeenCalledTimes(1);
+
+    // Explicit button click also works
     await act(async () => {
       fireEvent.click(deleteButton);
     });
-    expect(onConfirm).toHaveBeenCalledTimes(1);
+    expect(onConfirm).toHaveBeenCalledTimes(2);
   });
 
   it('shows loading state while deleting, prevents duplicate clicks, and displays errors on failure', async () => {

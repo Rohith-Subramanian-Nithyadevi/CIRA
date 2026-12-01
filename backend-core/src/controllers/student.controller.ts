@@ -1,6 +1,7 @@
 import { Request, Response } from 'express';
 import { prisma } from '../config/prisma';
 import bcrypt from 'bcryptjs';
+import { hasDevFeatureAccess } from '../utils/dev-access';
 
 // ----------------------------------------------------
 // TASK PLANNER
@@ -536,6 +537,20 @@ export const updateProfile = async (req: Request, res: Response) => {
   try {
     const userId = (req as any).user?.userId;
     if (!userId) return res.status(401).json({ error: 'Unauthorized' });
+
+    const existingUser = await prisma.user.findUnique({
+      where: { id: userId },
+      select: { email: true },
+    });
+    if (!existingUser) {
+      return res.status(404).json({ error: 'User not found' });
+    }
+    if (!hasDevFeatureAccess(existingUser.email)) {
+      return res.status(403).json({
+        success: false,
+        error: 'Profile editing is not available for this account.',
+      });
+    }
     
     // Official record fields (email, name, phone, rollNumber) are permanently immutable by students.
     // Batch/Department/Section are editable for testing purposes.
@@ -684,61 +699,219 @@ export function isAnnouncementForStudent(audience: string | null | undefined, st
   return false;
 }
 
+const fetchTargetedStudentAnnouncements = async (userId: string) => {
+  const user = await prisma.user.findUnique({
+    where: { id: userId },
+    include: {
+      department: {
+        include: {
+          batch: true
+        }
+      },
+      section: true
+    }
+  });
+
+  if (!user) return null;
+
+  const studentContext: StudentContext = {
+    batchName: user.department?.batch?.name || null,
+    batchId: user.department?.batchId || user.department?.batch?.id || null,
+    deptName: user.department?.name || null,
+    deptId: user.departmentId || null,
+    sectionName: user.section?.name || null,
+    sectionId: user.sectionId || null
+  };
+
+  const allAnnouncements = await prisma.announcement.findMany({
+    include: {
+      faculty: {
+        select: { name: true, email: true }
+      },
+      responses: {
+        where: { userId },
+        select: { id: true, response: true, submittedAt: true }
+      }
+    },
+    orderBy: { date: 'desc' },
+    take: 100
+  });
+
+  const announcements = allAnnouncements.filter(ann => {
+    if (ann.isPoll) {
+      if (ann.pollAudienceType === 'BATCH') return studentContext.batchId === ann.pollTargetId;
+      if (ann.pollAudienceType === 'DEPARTMENT') return studentContext.deptId === ann.pollTargetId;
+      if (ann.pollAudienceType === 'SECTION') return studentContext.sectionId === ann.pollTargetId;
+      return false;
+    }
+    return isAnnouncementForStudent(ann.audience, studentContext);
+  });
+
+  return { user, announcements };
+};
+
 export const getAnnouncements = async (req: Request, res: Response) => {
   try {
     const userId = (req as any).user?.userId;
     if (!userId) return res.status(401).json({ error: 'Unauthorized' });
 
-    const user = await prisma.user.findUnique({
-      where: { id: userId },
-      include: {
-        department: {
-          include: {
-            batch: true
-          }
-        },
-        section: true
-      }
+    const result = await fetchTargetedStudentAnnouncements(userId);
+    if (!result) return res.status(404).json({ error: 'User not found' });
+
+    const { announcements } = result;
+    const announcementIds = announcements.map(a => a.id);
+    const states = announcementIds.length
+      ? await prisma.studentAnnouncementState.findMany({
+          where: { userId, announcementId: { in: announcementIds } }
+        })
+      : [];
+    const stateByAnnouncementId = new Map(states.map(s => [s.announcementId, s]));
+
+    const enriched = announcements.map(ann => {
+      const state = stateByAnnouncementId.get(ann.id);
+      return {
+        ...ann,
+        isSeen: Boolean(state?.seenAt),
+        seenAt: state?.seenAt ?? null,
+        isDismissed: Boolean(state?.dismissedAt),
+        dismissedAt: state?.dismissedAt ?? null
+      };
     });
 
-    if (!user) return res.status(404).json({ error: 'User not found' });
+    const unreadCount = enriched.filter(a => !a.isDismissed && !a.isSeen).length;
 
-    const studentContext: StudentContext = {
-      batchName: user.department?.batch?.name || null,
-      batchId: user.department?.batchId || user.department?.batch?.id || null,
-      deptName: user.department?.name || null,
-      deptId: user.departmentId || null,
-      sectionName: user.section?.name || null,
-      sectionId: user.sectionId || null
-    };
-
-    const allAnnouncements = await prisma.announcement.findMany({
-      include: {
-        faculty: {
-          select: { name: true, email: true }
-        },
-        responses: {
-          where: { userId },
-          select: { id: true, response: true, submittedAt: true }
-        }
-      },
-      orderBy: { date: 'desc' },
-      take: 100
-    });
-
-    const studentAnnouncements = allAnnouncements.filter(ann => {
-      if (ann.isPoll) {
-        if (ann.pollAudienceType === 'BATCH') return studentContext.batchId === ann.pollTargetId;
-        if (ann.pollAudienceType === 'DEPARTMENT') return studentContext.deptId === ann.pollTargetId;
-        if (ann.pollAudienceType === 'SECTION') return studentContext.sectionId === ann.pollTargetId;
-        return false;
-      }
-      return isAnnouncementForStudent(ann.audience, studentContext);
-    });
-
-    res.json({ success: true, data: studentAnnouncements });
+    res.json({ success: true, data: enriched, unreadCount });
   } catch (error) {
     console.error('Error fetching announcements:', error);
     res.status(500).json({ error: 'Failed to fetch announcements' });
+  }
+};
+
+export const markAnnouncementsSeen = async (req: Request, res: Response) => {
+  try {
+    const userId = (req as any).user?.userId;
+    if (!userId) return res.status(401).json({ success: false, error: 'Unauthorized' });
+
+    const result = await fetchTargetedStudentAnnouncements(userId);
+    if (!result) return res.status(404).json({ success: false, error: 'User not found' });
+
+    const targetedIds = result.announcements.map(a => a.id);
+    const targetedSet = new Set(targetedIds);
+    const requestedIds: string[] = Array.isArray(req.body?.announcementIds)
+      ? req.body.announcementIds.filter((id: unknown): id is string => typeof id === 'string' && targetedSet.has(id))
+      : targetedIds;
+
+    const existingStates = targetedIds.length
+      ? await prisma.studentAnnouncementState.findMany({
+          where: { userId, announcementId: { in: targetedIds } }
+        })
+      : [];
+    const existingById = new Map(existingStates.map(s => [s.announcementId, s]));
+
+    const now = new Date();
+    const idsToMark = requestedIds.filter(id => {
+      const state = existingById.get(id);
+      return !state?.seenAt && !state?.dismissedAt;
+    });
+
+    if (idsToMark.length > 0) {
+      await prisma.$transaction(
+        idsToMark.map(announcementId =>
+          prisma.studentAnnouncementState.upsert({
+            where: { announcementId_userId: { announcementId, userId } },
+            create: { announcementId, userId, seenAt: now },
+            update: { seenAt: now }
+          })
+        )
+      );
+    }
+
+    const seenSet = new Set(existingStates.filter(s => s.seenAt).map(s => s.announcementId));
+    idsToMark.forEach(id => seenSet.add(id));
+    const dismissedSet = new Set(existingStates.filter(s => s.dismissedAt).map(s => s.announcementId));
+    const unreadCount = targetedIds.filter(id => !dismissedSet.has(id) && !seenSet.has(id)).length;
+
+    res.json({ success: true, unreadCount });
+  } catch (error) {
+    console.error('Error marking announcements seen:', error);
+    res.status(500).json({ success: false, error: 'Failed to mark announcements as seen' });
+  }
+};
+
+export const dismissAnnouncement = async (req: Request, res: Response) => {
+  try {
+    const userId = (req as any).user?.userId;
+    const announcementId = req.params.announcementId as string;
+    if (!userId) return res.status(401).json({ success: false, error: 'Unauthorized' });
+
+    const result = await fetchTargetedStudentAnnouncements(userId);
+    if (!result) return res.status(404).json({ success: false, error: 'User not found' });
+
+    const isTargeted = result.announcements.some(a => a.id === announcementId);
+    if (!isTargeted) {
+      return res.status(404).json({ success: false, error: 'Announcement not found' });
+    }
+
+    const existing = await prisma.studentAnnouncementState.findUnique({
+      where: { announcementId_userId: { announcementId, userId } }
+    });
+    const now = new Date();
+    await prisma.studentAnnouncementState.upsert({
+      where: { announcementId_userId: { announcementId, userId } },
+      create: { announcementId, userId, seenAt: now, dismissedAt: now },
+      update: {
+        dismissedAt: now,
+        ...(existing?.seenAt ? {} : { seenAt: now })
+      }
+    });
+
+    res.json({ success: true, message: 'Announcement removed from your notices.' });
+  } catch (error) {
+    console.error('Error dismissing announcement:', error);
+    res.status(500).json({ success: false, error: 'Failed to dismiss announcement' });
+  }
+};
+
+export const restoreAnnouncement = async (req: Request, res: Response) => {
+  try {
+    const userId = (req as any).user?.userId;
+    const announcementId = req.params.announcementId as string;
+    if (!userId) return res.status(401).json({ success: false, error: 'Unauthorized' });
+
+    const result = await fetchTargetedStudentAnnouncements(userId);
+    if (!result) return res.status(404).json({ success: false, error: 'User not found' });
+
+    const isTargeted = result.announcements.some(a => a.id === announcementId);
+    if (!isTargeted) {
+      return res.status(404).json({ success: false, error: 'Announcement not found' });
+    }
+
+    await prisma.studentAnnouncementState.upsert({
+      where: { announcementId_userId: { announcementId, userId } },
+      create: { announcementId, userId, seenAt: new Date(), dismissedAt: null },
+      update: { dismissedAt: null }
+    });
+
+    res.json({ success: true, message: 'Announcement restored.' });
+  } catch (error) {
+    console.error('Error restoring announcement:', error);
+    res.status(500).json({ success: false, error: 'Failed to restore announcement' });
+  }
+};
+
+export const restoreAllAnnouncements = async (req: Request, res: Response) => {
+  try {
+    const userId = (req as any).user?.userId;
+    if (!userId) return res.status(401).json({ success: false, error: 'Unauthorized' });
+
+    await prisma.studentAnnouncementState.updateMany({
+      where: { userId, dismissedAt: { not: null } },
+      data: { dismissedAt: null }
+    });
+
+    res.json({ success: true, message: 'All dismissed announcements restored.' });
+  } catch (error) {
+    console.error('Error restoring all announcements:', error);
+    res.status(500).json({ success: false, error: 'Failed to restore announcements' });
   }
 };

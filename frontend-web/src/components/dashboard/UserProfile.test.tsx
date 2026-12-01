@@ -52,8 +52,14 @@ describe('role-specific user profile', () => {
     expect(await screen.findByRole('status')).toHaveTextContent('Password changed successfully');
   });
 
-  it('leaves student profile editing behavior on the shared component', async () => {
+  it('hides Edit Profile for regular students and allows it only for allowlisted dev accounts', async () => {
     localStorage.setItem('cira_user', JSON.stringify({ role: 'STUDENT', name: 'Student One', email: 'student@example.test' }));
+    const { unmount } = render(<QueryClientProvider client={new QueryClient()}><ThemeProvider><UserProfile /></ThemeProvider></QueryClientProvider>);
+    expect(await screen.findByDisplayValue('Student One')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Edit Profile' })).not.toBeInTheDocument();
+    unmount();
+
+    localStorage.setItem('cira_user', JSON.stringify({ role: 'STUDENT', name: 'Dev Student', email: 'ch.sc.u4cse24118@ch.students.amrita.edu' }));
     render(<QueryClientProvider client={new QueryClient()}><ThemeProvider><UserProfile /></ThemeProvider></QueryClientProvider>);
     expect(await screen.findByRole('button', { name: 'Edit Profile' })).toBeInTheDocument();
   });

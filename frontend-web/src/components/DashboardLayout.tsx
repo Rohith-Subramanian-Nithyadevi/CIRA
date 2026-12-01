@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import ThemeToggle from './ui/ThemeToggle';
 import { FacultyNotificationBell } from './dashboard/FacultyNotifications';
 import { apiClient } from '../lib/apiClient';
+import { hasDevFeatureAccess } from '../lib/devAccess';
 import sidebarBannerImg from '../assets/sidebarimg.png';
 
 export interface DashboardNavItem {
@@ -61,10 +62,10 @@ export default function DashboardLayout({ children, title, activeTab, onTabChang
   const refreshAnnouncementBadge = useCallback(async () => {
     if (role !== 'STUDENT') return;
     const userKey = user.id || 'default';
-    const dismissed = readIdList(`cira_dismissed_announcements_${userKey}`);
-    const seen = readIdList(`cira_seen_announcements_${userKey}`);
 
     if (isDemo) {
+      const dismissed = readIdList(`cira_dismissed_announcements_${userKey}`);
+      const seen = readIdList(`cira_seen_announcements_${userKey}`);
       const unseen = DEMO_ANNOUNCEMENT_IDS.filter((id) => !dismissed.includes(id) && !seen.includes(id));
       setNewAnnouncementCount(unseen.length);
       return;
@@ -74,10 +75,14 @@ export default function DashboardLayout({ children, title, activeTab, onTabChang
       const res = await apiClient.fetch('/api/v1/student/announcements');
       const data = await res.json();
       if (data?.success && Array.isArray(data.data)) {
-        const unseen = data.data.filter(
-          (item: { id?: string }) => item?.id && !dismissed.includes(item.id) && !seen.includes(item.id)
-        );
-        setNewAnnouncementCount(unseen.length);
+        const unread =
+          typeof data.unreadCount === 'number'
+            ? data.unreadCount
+            : data.data.filter(
+                (item: { id?: string; isDismissed?: boolean; isSeen?: boolean }) =>
+                  item?.id && !item.isDismissed && !item.isSeen
+              ).length;
+        setNewAnnouncementCount(unread);
       }
     } catch {
       // Keep existing badge count if background refresh fails
@@ -86,7 +91,12 @@ export default function DashboardLayout({ children, title, activeTab, onTabChang
 
   useEffect(() => {
     refreshAnnouncementBadge();
-    const handleUpdate = () => {
+    const handleUpdate = (event: Event) => {
+      const detail = (event as CustomEvent<{ unreadCount?: number }>).detail;
+      if (typeof detail?.unreadCount === 'number') {
+        setNewAnnouncementCount(detail.unreadCount);
+        return;
+      }
       refreshAnnouncementBadge();
     };
     window.addEventListener('cira_announcements_updated', handleUpdate);
@@ -555,7 +565,7 @@ export default function DashboardLayout({ children, title, activeTab, onTabChang
               </button>
             )}
             {useFacultyNavigation && <FacultyNotificationBell onNavigate={onTabChange} />}
-            {onToggleDemo && (role === 'STUDENT' || role === 'FACULTY') && (
+            {onToggleDemo && (role === 'STUDENT' || role === 'FACULTY') && hasDevFeatureAccess(user.email) && (
               <div className="flex items-center gap-2 bg-cream-edge/40 dark:bg-neutral-800/80 px-2 sm:px-3 py-1.5 rounded-full border border-border-soft dark:border-neutral-700">
                 <Database className="w-4 h-4 text-maroon dark:text-rose-400" />
                 <span className="hidden text-xs font-bold text-ink dark:text-neutral-100 lg:inline">Demo Data</span>
