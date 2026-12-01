@@ -8,6 +8,7 @@ export interface DeleteConfirmationDialogProps {
   title?: string;
   description?: string;
   confirmLabel?: string;
+  requireConfirmationWord?: boolean;
   onCancel: () => void;
   onConfirm: () => Promise<void> | void;
 }
@@ -20,6 +21,7 @@ export function DeleteConfirmationDialog({
   title = 'Confirm Deletion',
   description = 'This action is permanent and cannot be undone.',
   confirmLabel = 'Delete',
+  requireConfirmationWord = true,
   onCancel,
   onConfirm,
 }: DeleteConfirmationDialogProps) {
@@ -41,8 +43,8 @@ export function DeleteConfirmationDialog({
     }
   }, [open, itemName]);
 
-  const isExactMatch = typedConfirmation === REQUIRED_CONFIRMATION_WORD;
-  const showMismatchHint = typedConfirmation.length > 0 && !isExactMatch;
+  const isExactMatch = !requireConfirmationWord || typedConfirmation === REQUIRED_CONFIRMATION_WORD;
+  const showMismatchHint = requireConfirmationWord && typedConfirmation.length > 0 && !isExactMatch;
 
   const handleSafeCancel = () => {
     if (isDeleting || inFlightRef.current) return;
@@ -92,35 +94,37 @@ export function DeleteConfirmationDialog({
           </div>
         </div>
 
-        <div className="space-y-1.5">
-          <label
-            htmlFor={inputId}
-            className="block text-xs font-semibold uppercase tracking-wide text-gray-body dark:text-zinc-300"
-          >
-            Type <span className="rounded bg-cream px-1.5 py-0.5 font-mono text-maroon dark:bg-zinc-800 dark:text-rose-300">{REQUIRED_CONFIRMATION_WORD}</span> to proceed
-          </label>
-          <input
-            id={inputId}
-            data-autofocus="true"
-            type="text"
-            value={typedConfirmation}
-            onChange={(e) => {
-              setTypedConfirmation(e.target.value);
-              if (error) setError(null);
-            }}
-            onKeyDown={handleInputKeyDown}
-            disabled={isDeleting}
-            placeholder="Type CONFIRM to proceed"
-            autoComplete="off"
-            spellCheck={false}
-            className="w-full rounded-xl border border-border-soft bg-cream/30 px-3.5 py-2.5 text-sm font-medium text-ink placeholder:text-gray-body/60 focus:border-maroon focus:bg-white focus:outline-none focus:ring-2 focus:ring-maroon/20 disabled:cursor-not-allowed disabled:opacity-60 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:focus:bg-zinc-900"
-          />
-          {showMismatchHint && (
-            <p className="text-xs text-amber-700 dark:text-amber-400" role="note">
-              Enter <span className="font-mono font-semibold">{REQUIRED_CONFIRMATION_WORD}</span> exactly (case-sensitive, no leading or trailing spaces).
-            </p>
-          )}
-        </div>
+        {requireConfirmationWord && (
+          <div className="space-y-1.5">
+            <label
+              htmlFor={inputId}
+              className="block text-xs font-semibold uppercase tracking-wide text-gray-body dark:text-zinc-300"
+            >
+              Type <span className="rounded bg-cream px-1.5 py-0.5 font-mono text-maroon dark:bg-zinc-800 dark:text-rose-300">{REQUIRED_CONFIRMATION_WORD}</span> to proceed
+            </label>
+            <input
+              id={inputId}
+              data-autofocus="true"
+              type="text"
+              value={typedConfirmation}
+              onChange={(e) => {
+                setTypedConfirmation(e.target.value);
+                if (error) setError(null);
+              }}
+              onKeyDown={handleInputKeyDown}
+              disabled={isDeleting}
+              placeholder="Type CONFIRM to proceed"
+              autoComplete="off"
+              spellCheck={false}
+              className="w-full rounded-xl border border-border-soft bg-cream/30 px-3.5 py-2.5 text-sm font-medium text-ink placeholder:text-gray-body/60 focus:border-maroon focus:bg-white focus:outline-none focus:ring-2 focus:ring-maroon/20 disabled:cursor-not-allowed disabled:opacity-60 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:focus:bg-zinc-900"
+            />
+            {showMismatchHint && (
+              <p className="text-xs text-amber-700 dark:text-amber-400" role="note">
+                Enter <span className="font-mono font-semibold">{REQUIRED_CONFIRMATION_WORD}</span> exactly (case-sensitive, no leading or trailing spaces).
+              </p>
+            )}
+          </div>
+        )}
 
         {error && (
           <div

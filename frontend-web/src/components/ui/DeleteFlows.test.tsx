@@ -63,7 +63,7 @@ describe('Standardized double-confirmation across modules', () => {
     expect(screen.getByText('Lab Assignment 1')).toBeInTheDocument();
   });
 
-  it('requires CONFIRM before deleting student study tasks and habits', async () => {
+  it('allows deleting student study tasks and habits without typing CONFIRM', async () => {
     let tasks = [{ id: 't1', title: 'Revise OS Notes', completed: false, date: new Date().toISOString() }];
     let habits = [{ id: 'h1', title: 'Daily Practice', completedDates: [] }];
 
@@ -95,9 +95,8 @@ describe('Standardized double-confirmation across modules', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Delete task Revise OS Notes' }));
     const taskDialog = await screen.findByRole('dialog');
     const delBtn = within(taskDialog).getByRole('button', { name: 'Delete' });
-    expect(delBtn).toBeDisabled();
-
-    fireEvent.change(within(taskDialog).getByPlaceholderText('Type CONFIRM to proceed'), { target: { value: 'CONFIRM' } });
+    expect(within(taskDialog).queryByPlaceholderText('Type CONFIRM to proceed')).not.toBeInTheDocument();
+    expect(delBtn).not.toBeDisabled();
     fireEvent.click(delBtn);
 
     await waitFor(() => {
@@ -106,7 +105,7 @@ describe('Standardized double-confirmation across modules', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Delete habit Daily Practice' }));
     const habitDialog = await screen.findByRole('dialog');
-    fireEvent.change(within(habitDialog).getByPlaceholderText('Type CONFIRM to proceed'), { target: { value: 'CONFIRM' } });
+    expect(within(habitDialog).queryByPlaceholderText('Type CONFIRM to proceed')).not.toBeInTheDocument();
     fireEvent.click(within(habitDialog).getByRole('button', { name: 'Delete' }));
 
     await waitFor(() => {
