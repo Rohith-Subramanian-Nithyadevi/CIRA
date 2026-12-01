@@ -37,7 +37,25 @@ export default function StudentAnnouncements({ isDemo }: { isDemo?: boolean }) {
   const [submittingSurvey, setSubmittingSurvey] = useState(false);
 
   const user = JSON.parse(localStorage.getItem('cira_user') || '{}');
-  const userStorageKey = `cira_dismissed_announcements_${user.id || 'default'}`;
+  const userKey = user.id || 'default';
+  const userStorageKey = `cira_dismissed_announcements_${userKey}`;
+  const seenStorageKey = `cira_seen_announcements_${userKey}`;
+
+  const markAnnouncementsAsSeen = (items: Announcement[]) => {
+    const dismissed = getDismissedIds();
+    const activeIds = items.map(a => a.id).filter(id => id && !dismissed.includes(id));
+    if (activeIds.length === 0) return;
+    try {
+      const prevSeen: string[] = JSON.parse(localStorage.getItem(seenStorageKey) || '[]');
+      const nextSeen = Array.from(new Set([...(Array.isArray(prevSeen) ? prevSeen : []), ...activeIds]));
+      if (nextSeen.length !== prevSeen.length) {
+        localStorage.setItem(seenStorageKey, JSON.stringify(nextSeen));
+        window.dispatchEvent(new Event('cira_announcements_updated'));
+      }
+    } catch {
+      // Ignore storage errors
+    }
+  };
 
   const getDismissedIds = (): string[] => {
     try {
@@ -82,7 +100,7 @@ export default function StudentAnnouncements({ isDemo }: { isDemo?: boolean }) {
 
   const fetchAnnouncements = async () => {
     if (isDemo) {
-      setAnnouncements([
+      const demoItems: Announcement[] = [
         {
           id: '1',
           title: 'Midterm schedule updated',
@@ -110,7 +128,9 @@ export default function StudentAnnouncements({ isDemo }: { isDemo?: boolean }) {
           isSurvey: false,
           audience: 'Computer Science'
         }
-      ]);
+      ];
+      setAnnouncements(demoItems);
+      markAnnouncementsAsSeen(demoItems);
       setLoading(false);
       return;
     }
@@ -120,7 +140,9 @@ export default function StudentAnnouncements({ isDemo }: { isDemo?: boolean }) {
       const res = await apiClient.fetch('/api/v1/student/announcements');
       const data = await res.json();
       if (data?.success) {
-        setAnnouncements(data.data || []);
+        const items: Announcement[] = data.data || [];
+        setAnnouncements(items);
+        markAnnouncementsAsSeen(items);
       }
     } catch (err) {
       console.error('Failed to fetch announcements:', err);
